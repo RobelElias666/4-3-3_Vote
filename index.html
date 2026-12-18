@@ -1,0 +1,190 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Department Cup Transfer Window</title>
+<link href="https://fonts.googleapis.com/css2?family=Big+Shoulders+Display:wght@700;900&family=Public+Sans:wght@400;600&display=swap" rel="stylesheet">
+<style>
+:root{--g:#17613a;--g2:#1b6a40;--chalk:#f4f1e8;--dim:#cfe0d3;--ink:#0d2a18;--yel:#ffd23f}
+*{box-sizing:border-box;margin:0}
+body{font:16px/1.5 'Public Sans',system-ui,sans-serif;color:var(--chalk);min-height:100vh;background:repeating-linear-gradient(90deg,var(--g) 0 64px,var(--g2) 64px 128px)}
+.w{max-width:720px;margin:0 auto;padding:24px 16px 120px}
+h1,h2,.big,.rk{font-family:'Big Shoulders Display',Impact,sans-serif;font-weight:900;line-height:.95}
+h1{font-size:clamp(46px,13vw,84px);margin-bottom:12px}
+h2{font-size:28px}
+small{color:var(--dim);font-size:14px}
+.sub{color:var(--dim);max-width:46ch;margin-bottom:22px}
+.box{border:2px solid var(--chalk);border-radius:6px;padding:14px 16px;margin-bottom:16px;display:flex;justify-content:space-between;align-items:center;gap:12px}
+.big{font-size:40px}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:12px;margin-bottom:20px}
+.card,.p,.btn{font:inherit;color:inherit;background:none;border:2px solid var(--chalk);border-radius:6px;cursor:pointer;text-align:left}
+.card{padding:14px;display:flex;flex-direction:column;gap:6px;min-height:96px}
+.card.all{grid-column:1/-1;border-style:double;border-width:5px}
+.card.done,.p.on{background:var(--chalk);color:var(--ink)}
+.card.done small,.p.on small{color:var(--ink)}
+.p{width:100%;padding:14px 16px;margin-bottom:10px;display:flex;justify-content:space-between;gap:10px;font-weight:600}
+.p.on{background:var(--yel);border-color:var(--yel)}
+.p:disabled:not(.on){opacity:.55;cursor:default}
+.btn{padding:13px 20px;font-weight:600;background:var(--yel);border-color:var(--yel);color:var(--ink);text-align:center;text-decoration:none;display:inline-block}
+.btn:disabled{opacity:.5;cursor:default}
+.btn.ghost{background:none;color:var(--chalk);border-color:var(--chalk)}
+.cta{position:fixed;inset:auto 0 0;padding:14px 16px;background:linear-gradient(transparent,var(--g) 40%)}
+.cta .btn{width:100%;max-width:688px;display:block;margin:0 auto}
+.back{font:inherit;color:var(--chalk);background:none;border:0;padding:8px 0;margin-bottom:8px;cursor:pointer;text-decoration:underline}
+input{font:inherit;width:100%;padding:12px 14px;margin-bottom:12px;border:2px solid var(--chalk);border-radius:6px;background:rgba(0,0,0,.2);color:var(--chalk)}
+::placeholder{color:var(--dim)}
+:focus-visible{outline:3px solid var(--yel);outline-offset:2px}
+section{margin-bottom:28px}
+.r{display:flex;align-items:center;gap:12px;margin:12px 0}
+.rk{font-size:32px;width:28px}
+.rb{flex:1}
+.m{height:8px;background:rgba(0,0,0,.25);border-radius:4px;margin-top:6px}
+.m i{display:block;height:100%;background:var(--yel);border-radius:4px}
+.toast{position:fixed;top:16px;left:50%;transform:translateX(-50%);background:var(--chalk);color:var(--ink);padding:10px 18px;border-radius:6px;font-weight:600;z-index:9}
+</style>
+</head>
+<body>
+<div class="w" id="app"><p>Loading…</p></div>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
+<script>
+// 1. Fill these in (Supabase: Project Settings > API).
+const CONFIG = {
+  SUPABASE_URL: 'https://vzemtlblwungzxhcchpm.supabase.co',
+  SUPABASE_ANON_KEY: 'sb_publishable_12L4Ryh31oR081FqGH5JgQ_JP2XOTex',
+  CHANNEL_URL: 'https://t.me/checklll333',
+  CHANNEL_NAME: '@checklll333'
+};
+
+const $ = s => document.querySelector(s), app = $('#app');
+const esc = t => String(t).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const S = {settings:null, depts:[], players:[], mine:{}, view:'home', cat:null, pick:null, q:'', results:[], expired:false, busy:false};
+let sb;
+
+const cats = () => [...S.depts.map(d => ({id:String(d.id), name:d.name})), {id:'overall', name:'Whole cup'}];
+const isOpen = () => S.settings.status === 'open' && new Date(S.settings.deadline) > Date.now();
+const dn = p => (S.depts.find(d => d.id === p.department_id) || {}).name || '';
+
+function toast(t){ const e = document.createElement('div'); e.className = 'toast'; e.textContent = t; document.body.append(e); setTimeout(() => e.remove(), 2600); }
+
+async function loadMine(){
+  const {data} = await sb.from('votes').select('category,player_id');
+  S.mine = {}; (data || []).forEach(v => S.mine[v.category] = v.player_id);
+}
+
+async function init(){
+  if(!CONFIG.SUPABASE_URL){ app.innerHTML = '<p>Add your Supabase URL and anon key at the top of the script in index.html.</p>'; return; }
+  try{
+    sb = supabase.createClient(CONFIG.SUPABASE_URL, CONFIG.SUPABASE_ANON_KEY);
+    const {data:{session}} = await sb.auth.getSession();
+    if(!session){ const {error} = await sb.auth.signInAnonymously(); if(error) throw error; }
+    const [s, d, p] = await Promise.all([
+      sb.from('settings').select().eq('id', 1).single(),
+      sb.from('departments').select().order('name'),
+      sb.from('players').select().order('name')
+    ]);
+    if(s.error || d.error || p.error) throw (s.error || d.error || p.error);
+    S.settings = s.data; S.depts = d.data; S.players = p.data;
+    await loadMine();
+    if(S.settings.status === 'announced'){ const r = await sb.rpc('get_results'); S.results = r.data || []; }
+    render(); setInterval(tick, 1000);
+  }catch(e){ console.error(e); app.innerHTML = '<p>The site could not load. Check your connection and refresh the page.</p>'; }
+}
+
+function tick(){
+  const ms = new Date(S.settings.deadline) - Date.now();
+  if(S.settings.status === 'open' && ms <= 0 && !S.expired){ S.expired = true; render(); return; }
+  const el = $('#cd');
+  if(el && ms > 0){
+    const t = Math.floor(ms/1000), d = Math.floor(t/86400);
+    el.textContent = (d ? d + 'd ' : '') + [Math.floor(t%86400/3600), Math.floor(t%3600/60), t%60].map(n => String(n).padStart(2,'0')).join(':');
+  }
+}
+
+function render(){
+  app.innerHTML = S.view === 'vote' ? voteView() : home();
+  tick();
+}
+
+function home(){
+  if(S.settings.status === 'announced') return results();
+  const c = cats(), done = c.filter(x => S.mine[x.id]).length, open = isOpen();
+  const status = open
+    ? `<div class="box"><div><small>Deadline day: voting closes in</small><div class="big" id="cd">…</div></div><div><small>Your votes</small><div class="big">${done}/${c.length}</div></div></div>`
+    : `<div class="box"><div><b>Voting is closed.</b><br><small>Results will be announced on ${esc(CONFIG.CHANNEL_NAME)}.</small></div></div>`;
+  const share = open && done === c.length
+    ? `<div class="box"><div><b>All your votes are in.</b><br><small>Now get your friends to vote.</small></div><button class="btn" data-act="share">Share</button></div>` : '';
+  const cards = c.map(x => {
+    const p = S.players.find(y => y.id === S.mine[x.id]);
+    return `<button class="card ${x.id === 'overall' ? 'all' : ''} ${p ? 'done' : ''}" data-c="${x.id}"><h2>${esc(x.name)}</h2><small>${p ? '✓ ' + esc(p.name) : (open ? 'Pick the most expensive player' : 'No vote cast')}</small></button>`;
+  }).join('');
+  return `<h1>Department Cup transfer window</h1>
+    <p class="sub">If players could switch departments, who would cost the most? Vote in every department, then for the whole cup.</p>
+    ${status}${share}<div class="grid">${cards}</div>
+    <a class="btn ghost" href="${esc(CONFIG.CHANNEL_URL)}" target="_blank" rel="noopener">Follow ${esc(CONFIG.CHANNEL_NAME)}</a>`;
+}
+
+function list(){
+  const q = S.q.toLowerCase(), voted = S.mine[S.cat], open = isOpen();
+  const ps = S.players.filter(p => (S.cat === 'overall' || String(p.department_id) === S.cat) && (p.name + ' ' + dn(p)).toLowerCase().includes(q));
+  return ps.length ? ps.map(p => `<button class="p ${(voted || S.pick) === p.id ? 'on' : ''}" data-p="${p.id}" ${voted || !open ? 'disabled' : ''}><span>${esc(p.name)}</span><small>${esc(dn(p))}</small></button>`).join('') : '<p>No players match your search.</p>';
+}
+
+function voteView(){
+  const c = cats().find(x => x.id === S.cat), voted = S.mine[S.cat], open = isOpen();
+  return `<button class="back" data-act="back">Back to all categories</button>
+    <h2 style="margin-bottom:14px">Most expensive player: ${esc(c.name)}</h2>
+    ${voted ? '<p class="sub">You voted for the highlighted player. Votes can\'t be changed.</p>' : ''}
+    ${S.cat === 'overall' ? '<input id="q" placeholder="Search by player or department" autocomplete="off">' : ''}
+    <div id="list">${list()}</div>
+    ${voted || !open ? '' : '<div class="cta"><button class="btn" data-act="cast" disabled>Pick a player</button></div>'}`;
+}
+
+function results(){
+  const order = cats().sort((a, b) => (b.id === 'overall') - (a.id === 'overall'));
+  const blocks = order.map(x => {
+    const rows = S.results.filter(r => r.category === x.id).slice(0, 5);
+    if(!rows.length) return '';
+    const max = Number(rows[0].vote_count);
+    return `<section><h2>${esc(x.name)}</h2>${rows.map((r, i) => `<div class="r"><span class="rk">${i + 1}</span><div class="rb"><b>${esc(r.player_name)}</b>${x.id === 'overall' ? ' <small>' + esc(r.department) + '</small>' : ''}<div class="m"><i style="width:${Number(r.vote_count) / max * 100}%"></i></div></div><b>€${Math.round(Number(r.vote_count) / max * 100)}M</b></div>`).join('')}</section>`;
+  }).join('');
+  return `<h1>The fans have spoken</h1><p class="sub">Market value comes from the fan vote: the top player in each list is worth €100M.</p>${blocks}
+    <a class="btn ghost" href="${esc(CONFIG.CHANNEL_URL)}" target="_blank" rel="noopener">Follow ${esc(CONFIG.CHANNEL_NAME)}</a>`;
+}
+
+async function cast(){
+  if(S.busy || !S.pick) return;
+  S.busy = true;
+  const {error} = await sb.rpc('cast_vote', {p_category: S.cat, p_player_id: S.pick});
+  S.busy = false;
+  if(error){
+    const m = error.message;
+    toast(m.includes('already') ? 'You already voted in this category.' : m.includes('closed') ? 'Voting has closed.' : 'The vote did not save. Try again.');
+    await loadMine();
+  }else{ S.mine[S.cat] = S.pick; toast('Vote saved'); }
+  S.pick = null; S.view = 'home'; render();
+}
+
+async function share(){
+  const d = {title: document.title, text: 'Vote for the most expensive player in the Department Cup transfer window!', url: location.href.split('#')[0]};
+  try{ if(navigator.share) await navigator.share(d); else { await navigator.clipboard.writeText(d.url); toast('Link copied'); } }catch(e){}
+}
+
+app.onclick = e => {
+  const t = e.target.closest('[data-c],[data-p],[data-act]');
+  if(!t) return;
+  if(t.dataset.c){ S.cat = t.dataset.c; S.view = 'vote'; S.pick = null; S.q = ''; render(); scrollTo(0, 0); }
+  else if(t.dataset.p){
+    S.pick = +t.dataset.p; $('#list').innerHTML = list();
+    const b = $('[data-act=cast]'); if(b){ b.disabled = false; b.textContent = 'Vote for ' + S.players.find(p => p.id === S.pick).name; }
+  }
+  else if(t.dataset.act === 'back'){ S.view = 'home'; render(); }
+  else if(t.dataset.act === 'cast') cast();
+  else if(t.dataset.act === 'share') share();
+};
+app.oninput = e => { if(e.target.id === 'q'){ S.q = e.target.value; $('#list').innerHTML = list(); } };
+
+init();
+</script>
+</body>
+</html>
